@@ -1,0 +1,118 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: dji-cloud-postgres
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-password}
+      POSTGRES_DB: ${DB_DATABASE:-dji_cloud}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+
+  redis:
+    image: redis:7-alpine
+    container_name: dji-cloud-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+    volumes:
+      - redis_data:/data
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: dji-cloud-mosquitto
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: ../docker/Dockerfile.backend
+    container_name: dji-cloud-backend
+    depends_on:
+      - postgres
+      - redis
+      - mosquitto
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3000}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: ${DB_USERNAME:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      DB_DATABASE: ${DB_DATABASE:-dji_cloud}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-your-jwt-secret-key-change-in-production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      DJI_MQTT_HOST: ${DJI_MQTT_HOST:-mqtt.dji.net}
+      DJI_MQTT_PORT: ${DJI_MQTT_PORT:-8883}
+      DJI_MQTT_USE_SSL: ${DJI_MQTT_USE_SSL:-true}
+      DJI_APP_ID: ${DJI_APP_ID}
+      DJI_APP_KEY: ${DJI_APP_KEY}
+      DJI_PRODUCT_ID: ${DJI_PRODUCT_ID}
+      LOCAL_MQTT_HOST: mosquitto
+      LOCAL_MQTT_PORT: 1883
+    ports:
+      - "${PORT:-3000}:3000"
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    container_name: dji-cloud-frontend
+    depends_on:
+      - backend
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-/api}
+    ports:
+      - "5173:80"
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+
+  nginx:
+    image: nginx:alpine
+    container_name: dji-cloud-nginx
+    depends_on:
+      - frontend
+      - backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx.conf:/etc/nginx/nginx.conf
+    restart: unless-stopped
+    networks:
+      - dji-cloud
+
+volumes:
+  postgres_data:
+  redis_data:
+  mosquitto_data:
+  mosquitto_log:
+
+networks:
+  dji-cloud:
+    driver: bridge
